@@ -13,6 +13,10 @@ class TableError(ThuleanError, ValueError):
     """Raised when an input table cannot be encoded into Apache Arrow IPC."""
 
 
+class NotFittedError(ThuleanError, ValueError):
+    """Raised when ``predict`` / ``predict_proba`` / ``score`` is called before ``fit``."""
+
+
 class APIError(ThuleanError):
     """Raised when the Thulean API returns a non-2xx HTTP status code."""
 

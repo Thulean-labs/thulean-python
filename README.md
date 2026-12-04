@@ -2,8 +2,9 @@
 
 Official lightweight Python SDK for [Thulean](https://thulean.ai)'s Tabular Foundation Model API (`https://api.thulean.ai`).
 
+- **Scikit-learn–style API** (`ThuleanClassifier` & `ThuleanRegressor` with `.fit(X, y)`, `.predict(X)`, `.predict_proba(X)`, `.score(X, y)`)
 - **Zero PyTorch / ML runtime required** — thin client over Apache Arrow IPC (`httpx`, `pyarrow`, `numpy`, `orjson`)
-- Accepts `pandas.DataFrame`, `polars.DataFrame`, `pyarrow.Table`, `dict`, `list[dict]`, or 2D `numpy.ndarray`
+- Accepts `pandas.DataFrame`, `polars.DataFrame`, `pyarrow.Table`, 2D `numpy.ndarray`, `dict`, or `list[dict]`
 - EU-hosted inference and control plane (`eu-north-1` / `region="eu"`), zero training on customer data
 
 ## Installation
@@ -20,78 +21,67 @@ Set your API key (request early access at [app.thulean.ai/signup](https://app.th
 export THULEAN_API_KEY="thu_live_..."
 ```
 
-### Stateless one-shot prediction (zero disk retention)
+### Classification (`ThuleanClassifier`)
 
 ```python
-from thulean import ThuleanClient
+from thulean import ThuleanClassifier
 
-client = ThuleanClient()  # reads THULEAN_API_KEY, defaults to https://api.thulean.ai
+clf = ThuleanClassifier(preset="balanced")  # "fast", "balanced", or "best"
+clf.fit(X_train, y_train)
 
-support = {
-    "age": [34, 51, 27, 45, 23, 60],
-    "income": [62000, 95000, 41000, 78000, 32000, 120000],
-    "home": ["rent", "mortgage", "rent", "own", "rent", "own"],
-    "default": ["no", "no", "yes", "no", "yes", "no"],
-}
-query = {
-    "age": [29, 55],
-    "income": [48000, 110000],
-    "home": ["rent", "own"],
-}
-
-res = client.predict(
-    support,
-    query,
-    target="default",
-    task="classification",   # or "regression"
-    preset="balanced",       # "fast" (1), "balanced" (8), "best" (16)
-)
-
-print("Predictions:", res.predictions)
-print("Classes:", res.classes)
-print("Probabilities:", res.probabilities)
+preds = clf.predict(X_test)
+probs = clf.predict_proba(X_test)  # columns aligned with clf.classes_
+acc = clf.score(X_test, y_test)
 ```
 
-### Cached support context (millisecond repeated queries)
+### Regression (`ThuleanRegressor`)
+
+```python
+from thulean import ThuleanRegressor
+
+reg = ThuleanRegressor(preset="balanced")
+reg.fit(X_train, y_train)
+
+preds = reg.predict(X_test)
+r2 = reg.score(X_test, y_test)
+```
+
+### Works with `pandas`, `polars`, `numpy`, and `sklearn.pipeline.Pipeline`
 
 ```python
 import pandas as pd
-from thulean import ThuleanClient
+from sklearn.model_selection import train_test_split
+from thulean import ThuleanClassifier
 
-client = ThuleanClient()
-
-# Check live daily quota (free)
-print(client.usage())
-
-train_df = pd.read_parquet("train.parquet")
-test_df = pd.read_parquet("test.parquet").drop(columns=["churn"])
-
-ctx = client.create_context(
-    train_df,
-    target="churn",
-    task="classification",
-    preset="balanced",
-    context_id="churn-v1",
-    ttl_seconds=86400,
+df = pd.read_parquet("churn.parquet")
+X_train, X_test, y_train, y_test = train_test_split(
+    df.drop(columns=["churn"]), df["churn"], test_size=0.2, random_state=42
 )
 
-res = ctx.predict(test_df, return_probabilities=True)
-print(res.predictions[:5], res.classes)
-
-# Delete immediately when done
-ctx.delete()
+with ThuleanClassifier(preset="balanced") as clf:
+    clf.fit(X_train, y_train)
+    probs = clf.predict_proba(X_test)
+    print("Accuracy:", clf.score(X_test, y_test))
+    clf.delete_context()  # optional: immediately remove cached support state
 ```
 
-### Handling rate limits
+### Strict Zero-Retention Mode (`cache_context=False`)
+
+By default, `.fit(X, y)` caches the encoded support context on the GPU so repeated `.predict(X)` calls run in milliseconds. For strict zero-disk-retention GDPR workflows, pass `cache_context=False` to run stateless in-memory predictions via `POST /v1/predict`:
+
+```python
+clf = ThuleanClassifier(cache_context=False)
+clf.fit(X_train, y_train)   # stays in local memory only
+preds = clf.predict(X_test) # stateless GPU forward pass, zero disk writes
+```
+
+### Low-level Client & Quota Inspection (`ThuleanClient`)
 
 ```python
 from thulean import RateLimitError, ThuleanClient
 
 client = ThuleanClient()
-try:
-    res = client.predict(support, query, target="default")
-except RateLimitError as exc:
-    print(f"Rate limited: {exc} (retry_after={exc.retry_after}s, rows_remaining={exc.rows_remaining})")
+print(client.usage())  # check remaining daily rows & GPU requests (free)
 ```
 
 ## Documentation & Support

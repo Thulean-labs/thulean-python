@@ -1,9 +1,17 @@
 """Official Python SDK for Thulean's Tabular Foundation Model API."""
 
 from .client import DEFAULT_BASE_URL, ClientPrediction, ContextHandle, Prediction, ThuleanClient
-from .errors import APIError, AuthenticationError, RateLimitError, TableError, ThuleanError
+from .errors import (
+    APIError,
+    AuthenticationError,
+    NotFittedError,
+    RateLimitError,
+    TableError,
+    ThuleanError,
+)
+from .sklearn import ThuleanClassifier, ThuleanRegressor
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "APIError",
@@ -11,10 +19,13 @@ __all__ = [
     "ClientPrediction",
     "ContextHandle",
     "DEFAULT_BASE_URL",
+    "NotFittedError",
     "Prediction",
     "RateLimitError",
     "TableError",
+    "ThuleanClassifier",
     "ThuleanClient",
     "ThuleanError",
+    "ThuleanRegressor",
     "__version__",
 ]
