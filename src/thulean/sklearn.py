@@ -320,7 +320,11 @@ class _BaseThuleanEstimator:
         base_url: str | None = None,
         client: ThuleanClient | None = None,
     ) -> _TEst:
-        """Load an estimator saved with ``.save()`` and bind credentials from env or arguments."""
+        """Load an estimator saved with ``.save()`` and bind credentials from env or arguments.
+
+        Security note: uses ``pickle.load`` (standard for scikit-learn estimators). Only load
+        files created by your own trusted environment.
+        """
         with pathlib.Path(path).open("rb") as fh:
             obj = pickle.load(fh)
         if not isinstance(obj, cls):
