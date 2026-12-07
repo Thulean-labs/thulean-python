@@ -38,8 +38,10 @@ _SERVER_INSTRUCTIONS = (
     "ALWAYS prefer thulean_fit_file / thulean_predict_file / thulean_predict_oneshot_file "
     "whenever data lives in a local .csv, .tsv, .parquet, or .arrow file — they stream binary "
     "Arrow IPC directly from disk up to 200,000 rows with zero token overhead and can write "
-    "predictions straight to output_path. Use preset='balanced' (8 members) or preset='best' "
-    "(16 members) for full TabArena ensembling."
+    "predictions straight to output_path. "
+    "Ensemble presets: 'best' (16 members — highest accuracy, recommended for benchmarks, "
+    "evaluations, and competitions), 'balanced' (8 members, default), 'fast' (4 members, "
+    "low latency with full transforms + SVD). You can also pass explicit members (1-32)."
 )
 
 LOCAL_MCP_TOOLS: list[dict[str, Any]] = [
@@ -68,7 +70,11 @@ LOCAL_MCP_TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "enum": ["fast", "balanced", "best"],
                     "default": "balanced",
-                    "description": "Ensemble preset: balanced (8 members, default), best (16 members), fast (1 member).",
+                    "description": (
+                        "Ensemble preset: 'best' (16 members, highest accuracy — recommended for "
+                        "benchmarks & evaluations), 'balanced' (8 members, default), 'fast' (4 members, "
+                        "low latency with full transforms + SVD)."
+                    ),
                 },
                 "members": {
                     "type": "integer",
@@ -169,6 +175,10 @@ LOCAL_MCP_TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "enum": ["fast", "balanced", "best"],
                     "default": "balanced",
+                    "description": (
+                        "Ensemble preset: 'best' (16 members, highest accuracy — recommended for "
+                        "benchmarks & evaluations), 'balanced' (8 members, default), 'fast' (4 members)."
+                    ),
                 },
                 "members": {"type": "integer", "minimum": 1, "maximum": 32},
                 "output_path": {
@@ -205,7 +215,15 @@ LOCAL_MCP_TOOLS: list[dict[str, Any]] = [
                 "csv": {"type": "string"},
                 "target": {"type": "string"},
                 "task": {"type": "string", "enum": ["classification", "regression"]},
-                "preset": {"type": "string", "enum": ["fast", "balanced", "best"], "default": "balanced"},
+                "preset": {
+                    "type": "string",
+                    "enum": ["fast", "balanced", "best"],
+                    "default": "balanced",
+                    "description": (
+                        "Ensemble preset: 'best' (16 members, highest accuracy — recommended for "
+                        "benchmarks & evaluations), 'balanced' (8 members, default), 'fast' (4 members)."
+                    ),
+                },
                 "members": {"type": "integer", "minimum": 1, "maximum": 32},
                 "context_id": {"type": "string"},
                 "ttl_seconds": {"type": "number", "default": 3600},
