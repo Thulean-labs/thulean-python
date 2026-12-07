@@ -152,7 +152,7 @@ class ThuleanClient:
             else os.environ.get("THULEAN_API_URL", DEFAULT_BASE_URL)
         ).rstrip("/")
 
-        headers: dict[str, str] = {"User-Agent": "thulean-python/0.2.0"}
+        headers: dict[str, str] = {"User-Agent": "thulean-python/0.3.0"}
         if resolved_key:
             headers["Authorization"] = f"Bearer {resolved_key}"
 
@@ -204,6 +204,12 @@ class ThuleanClient:
         resp = self._http.get("/v1/contexts")
         raise_for_response(resp)
         return resp.json()
+
+    def get_context(self, context_id: str) -> ContextHandle:
+        """Reconnect to an existing cached support context by ID without re-fitting."""
+        resp = self._http.get(f"/v1/contexts/{context_id}")
+        raise_for_response(resp)
+        return ContextHandle(self, resp.json())
 
     def delete_context(self, context_id: str) -> bool:
         """Delete a cached support context by ID."""

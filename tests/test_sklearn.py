@@ -212,3 +212,75 @@ def test_sklearn_pipeline_and_clone_compatibility() -> None:
     cloned.fit(X_train, y_train)
     assert cloned.predict(X_test).tolist() == [0, 1]
     assert cloned.predict_proba(X_test).shape == (2, 2)
+
+
+def test_from_context_and_save_load_reuse(tmp_path) -> None:
+    import pickle
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/v1/contexts":
+            return httpx.Response(
+                201,
+                json={
+                    "context_id": "churn-v1",
+                    "task": "classification",
+                    "preset": "balanced",
+                    "members": 8,
+                    "feature_names": ["age", "income"],
+                    "classes": ["no", "yes"],
+                },
+            )
+        if request.method == "GET" and request.url.path == "/v1/contexts/churn-v1":
+            return httpx.Response(
+                200,
+                json={
+                    "context_id": "churn-v1",
+                    "task": "classification",
+                    "preset": "balanced",
+                    "members": 8,
+                    "feature_names": ["age", "income"],
+                    "classes": ["no", "yes"],
+                },
+            )
+        if request.method == "POST" and request.url.path == "/v1/contexts/churn-v1/predict":
+            payload = _arrow_pred_bytes(
+                task="classification",
+                predictions=["no", "yes"],
+                probabilities=[[0.88, 0.12], [0.15, 0.85]],
+                classes=["no", "yes"],
+            )
+            return httpx.Response(
+                200,
+                content=payload,
+                headers={"Content-Type": ARROW_STREAM_MIME, "X-Thulean-Cache-Hit": "true"},
+            )
+        return httpx.Response(404)
+
+    secret_key = "thu_live_super_secret_do_not_serialize"
+    client = ThuleanClient(api_key=secret_key, transport=httpx.MockTransport(handler))
+
+    # 1. Fit named model
+    clf = ThuleanClassifier(context_id="churn-v1", api_key=secret_key, client=client)
+    clf.fit({"age": [25, 45, 30, 50], "income": [30000, 90000, 40000, 110000]}, ["no", "yes", "no", "yes"])
+
+    # 2. Reconnect from a brand-new script using from_context()
+    reconnected = ThuleanClassifier.from_context("churn-v1", client=client)
+    assert reconnected.context_id_ == "churn-v1"
+    assert reconnected.classes_.tolist() == ["no", "yes"]
+    assert reconnected.n_features_in_ == 2
+    assert reconnected.predict({"age": [26, 48], "income": [32000, 95000]}).tolist() == ["no", "yes"]
+
+    # 3. Save/load & pickle never leak API key and reuse cached context
+    model_path = tmp_path / "churn.thulean"
+    clf.save(model_path)
+    raw_bytes = model_path.read_bytes()
+    assert secret_key.encode("utf-8") not in raw_bytes
+
+    loaded = ThuleanClassifier.load(model_path, client=client)
+    assert loaded.context_id_ == "churn-v1"
+    assert loaded.predict_proba({"age": [26, 48], "income": [32000, 95000]}).shape == (2, 2)
+
+    # Also works via raw pickle.dumps/loads (same protocol joblib uses)
+    unpickled = pickle.loads(pickle.dumps(clf))
+    unpickled.client = client
+    assert unpickled.predict({"age": [26, 48], "income": [32000, 95000]}).tolist() == ["no", "yes"]

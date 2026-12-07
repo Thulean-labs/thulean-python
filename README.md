@@ -65,6 +65,22 @@ with ThuleanClassifier(preset="balanced") as clf:
     clf.delete_context()  # optional: immediately remove cached support state
 ```
 
+### Saving & Reusing Fitted Models (KV Cache Reuse)
+
+Give your model a `context_id` so the server keeps its encoded KV cache warm (default 7-day server persistence) and reuse it across scripts, notebooks, or serving workers without re-fitting:
+
+```python
+# Train script — fits once (counts against daily fit_rows quota)
+clf = ThuleanClassifier(context_id="churn-v1", preset="balanced")
+clf.fit(X_train, y_train)
+clf.save("churn-v1.thulean")  # optional local file (never writes your API key)
+
+# Serving script (separate process) — zero re-fitting, instant KV cache reuse!
+clf = ThuleanClassifier.from_context("churn-v1")
+# Or: clf = ThuleanClassifier.load("churn-v1.thulean")
+probs = clf.predict_proba(X_new)
+```
+
 ### Strict Zero-Retention Mode (`cache_context=False`)
 
 By default, `.fit(X, y)` caches the encoded support context on the GPU so repeated `.predict(X)` calls run in milliseconds. For strict zero-disk-retention GDPR workflows, pass `cache_context=False` to run stateless in-memory predictions via `POST /v1/predict`:

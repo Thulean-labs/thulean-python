@@ -8,15 +8,20 @@ drop straight into ``sklearn.pipeline.Pipeline`` and ``cross_val_score``.
 
 from __future__ import annotations
 
+import pathlib
+import pickle
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.ipc as paipc
 
 from .client import ContextHandle, Prediction, PresetType, TaskType, ThuleanClient
-from .codec import to_arrow_table
-from .errors import NotFittedError, TableError
+from .codec import encode_arrow_stream, to_arrow_table
+from .errors import APIError, NotFittedError, TableError
+
+_TEst = TypeVar("_TEst", bound="_BaseThuleanEstimator")
 
 
 def _target_to_arrow_array(y: Any) -> pa.Array:
@@ -85,7 +90,7 @@ class _BaseThuleanEstimator:
         members: int | None = None,
         seed: int = 42,
         cache_context: bool = True,
-        ttl_seconds: float | None = 3600.0,
+        ttl_seconds: float | None = None,
         context_id: str | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
@@ -179,7 +184,11 @@ class _BaseThuleanEstimator:
 
     def __sklearn_is_fitted__(self) -> bool:
         """Support ``sklearn.utils.validation.check_is_fitted``."""
-        return self._context is not None or self._support_table is not None
+        return (
+            self._context is not None
+            or self._support_table is not None
+            or bool(getattr(self, "context_id_", None))
+        )
 
     def __sklearn_tags__(self) -> Any:
         """Support scikit-learn >= 1.6 estimator tags without requiring scikit-learn at install time."""
@@ -206,11 +215,123 @@ class _BaseThuleanEstimator:
         )
 
     def _check_is_fitted(self) -> None:
-        if self._context is None and self._support_table is None:
+        if (
+            self._context is None
+            and self._support_table is None
+            and not getattr(self, "context_id_", None)
+        ):
             raise NotFittedError(
                 f"This {type(self).__name__} instance is not fitted yet. "
                 "Call 'fit(X, y)' before calling predict."
             )
+
+    def _resolved_ttl(self) -> float:
+        if self.ttl_seconds is not None:
+            return float(self.ttl_seconds)
+        # Named models default to 7-day server persistence; anonymous fits default to 1 hour.
+        return float(7 * 86400) if self.context_id is not None else 3600.0
+
+    @classmethod
+    def from_context(
+        cls: type[_TEst],
+        context_id: str,
+        *,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        timeout: float = 120.0,
+        client: ThuleanClient | None = None,
+    ) -> _TEst:
+        """Reconnect to a previously fitted server-side context by ``context_id`` without re-fitting."""
+        est = cls(
+            context_id=context_id,
+            api_key=api_key,
+            base_url=base_url,
+            timeout=timeout,
+            client=client,
+        )
+        handle = est._get_client().get_context(context_id)
+        if handle.task != cls._task:
+            est.close()
+            raise ValueError(
+                f"Context {context_id!r} has task={handle.task!r}, "
+                f"expected {cls._task!r} for {cls.__name__}."
+            )
+        meta = handle.metadata
+        est._context = handle
+        est.context_id_ = handle.context_id
+        if meta.get("preset") is not None:
+            est.preset = meta["preset"]
+        if meta.get("members") is not None:
+            est.members = int(meta["members"])
+        feature_names = meta.get("feature_names") or []
+        if feature_names:
+            est.feature_names_in_ = np.asarray(feature_names, dtype=object)
+            est.n_features_in_ = len(feature_names)
+        if cls._task == "classification" and meta.get("classes") is not None:
+            est.classes_ = np.asarray(meta["classes"])  # type: ignore[attr-defined]
+        return est
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Serialize estimator for ``pickle`` / ``joblib`` without leaking API keys or HTTP locks."""
+        state = self.__dict__.copy()
+        state["api_key"] = None
+        state["client"] = None
+        state["_owned_client"] = None
+        state["last_prediction_"] = None
+        if self._context is not None:
+            state["_context_metadata"] = dict(self._context.metadata)
+        else:
+            state["_context_metadata"] = None
+        state["_context"] = None
+        if self._support_table is not None:
+            state["_support_arrow_bytes"] = encode_arrow_stream(self._support_table)
+        else:
+            state["_support_arrow_bytes"] = None
+        state["_support_table"] = None
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        arrow_bytes = state.pop("_support_arrow_bytes", None)
+        ctx_meta = state.pop("_context_metadata", None)
+        self.__dict__.update(state)
+        self._owned_client = None
+        self._context = None
+        self._restored_context_meta = ctx_meta
+        if arrow_bytes is not None:
+            self._support_table = paipc.open_stream(pa.py_buffer(arrow_bytes)).read_all()
+        else:
+            self._support_table = None
+
+    def save(self, path: str | pathlib.Path) -> pathlib.Path:
+        """Save this fitted estimator to disk (never writes your API key)."""
+        self._check_is_fitted()
+        dest = pathlib.Path(path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with dest.open("wb") as fh:
+            pickle.dump(self, fh)
+        return dest
+
+    @classmethod
+    def load(
+        cls: type[_TEst],
+        path: str | pathlib.Path,
+        *,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        client: ThuleanClient | None = None,
+    ) -> _TEst:
+        """Load an estimator saved with ``.save()`` and bind credentials from env or arguments."""
+        with pathlib.Path(path).open("rb") as fh:
+            obj = pickle.load(fh)
+        if not isinstance(obj, cls):
+            raise TypeError(f"Expected {cls.__name__} in {path}, got {type(obj).__name__}")
+        if api_key is not None:
+            obj.api_key = api_key
+        if base_url is not None:
+            obj.base_url = base_url
+        if client is not None:
+            obj.client = client
+        return obj
 
     def _prepare_query(self, X: Any) -> pa.Table:
         feature_names: tuple[str, ...] | None = None
@@ -245,7 +366,7 @@ class _BaseThuleanEstimator:
                 preset=self.preset if self.members is None else None,
                 seed=self.seed,
                 context_id=self.context_id,
-                ttl_seconds=self.ttl_seconds,
+                ttl_seconds=self._resolved_ttl(),
                 overwrite=self.context_id is not None,
             )
             self._context = ctx
@@ -255,15 +376,52 @@ class _BaseThuleanEstimator:
 
         return support_table
 
+    def _ensure_context_handle(self) -> ContextHandle | None:
+        if self._context is not None:
+            return self._context
+        cid = getattr(self, "context_id_", None)
+        if not cid:
+            return None
+        meta = getattr(self, "_restored_context_meta", None)
+        if isinstance(meta, dict) and meta.get("context_id") == cid:
+            self._context = ContextHandle(self._get_client(), meta)
+        else:
+            self._context = self._get_client().get_context(cid)
+        return self._context
+
     def _run_predict(self, X: Any, *, return_probabilities: bool) -> Prediction:
         self._check_is_fitted()
         query_table = self._prepare_query(X)
 
-        if self._context is not None:
-            pred = self._context.predict(
-                query_table,
-                return_probabilities=return_probabilities,
-            )
+        ctx = self._ensure_context_handle()
+        if ctx is not None:
+            try:
+                pred = ctx.predict(
+                    query_table,
+                    return_probabilities=return_probabilities,
+                )
+            except APIError as exc:
+                if exc.status_code == 404 and self._support_table is not None and self._target_col:
+                    # Server context expired after load(); transparently re-fit from saved table.
+                    new_ctx = self._get_client().create_context(
+                        self._support_table,
+                        target=self._target_col,
+                        task=self._task,
+                        members=self.members,
+                        preset=self.preset if self.members is None else None,
+                        seed=self.seed,
+                        context_id=self.context_id,
+                        ttl_seconds=self._resolved_ttl(),
+                        overwrite=True,
+                    )
+                    self._context = new_ctx
+                    self.context_id_ = new_ctx.context_id
+                    pred = new_ctx.predict(
+                        query_table,
+                        return_probabilities=return_probabilities,
+                    )
+                else:
+                    raise
         else:
             assert self._support_table is not None and self._target_col is not None
             pred = self._get_client().predict(

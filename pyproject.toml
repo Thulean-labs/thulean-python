@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "thulean"
-version = "0.2.0"
+version = "0.3.0"
 description = "Official Python SDK for Thulean's Tabular Foundation Model API (Apache Arrow IPC)"
 readme = "README.md"
 license = "MIT"
