@@ -152,7 +152,7 @@ class ThuleanClient:
             else os.environ.get("THULEAN_API_URL", DEFAULT_BASE_URL)
         ).rstrip("/")
 
-        headers: dict[str, str] = {"User-Agent": "thulean-python/0.3.0"}
+        headers: dict[str, str] = {"User-Agent": "thulean-python/0.4.0"}
         if resolved_key:
             headers["Authorization"] = f"Bearer {resolved_key}"
 

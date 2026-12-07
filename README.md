@@ -100,7 +100,42 @@ client = ThuleanClient()
 print(client.usage())  # check remaining daily rows & GPU requests (free)
 ```
 
+## MCP Server (Local CSV/Parquet Files & Remote HTTP)
+
+For **local CSV/Parquet files up to 200k rows** with zero LLM token overhead (Cursor, Claude Code, Antigravity, Claude Desktop, VS Code):
+
+```json
+{
+  "mcpServers": {
+    "thulean": {
+      "command": "uvx",
+      "args": ["--from", "thulean", "thulean-mcp"],
+      "env": {
+        "THULEAN_API_KEY": "thu_live_..."
+      }
+    }
+  }
+}
+```
+
+Tools include `thulean_fit_file`, `thulean_predict_file` (with `output_path` to save full CSV/Parquet predictions to disk), `thulean_predict_oneshot_file`, plus inline and context-management tools.
+
+For **remote zero-install Streamable HTTP MCP** (inline tables or HTTPS `.csv`/`.parquet` URLs via `data_url`):
+
+```json
+{
+  "mcpServers": {
+    "thulean": {
+      "url": "https://api.thulean.ai/mcp",
+      "headers": {
+        "Authorization": "Bearer thu_live_..."
+      }
+    }
+  }
+}
+```
+
 ## Documentation & Support
 
-- API Documentation: [https://app.thulean.ai/docs](https://app.thulean.ai/docs)
+- API & MCP Documentation: [https://api.thulean.ai/docs](https://api.thulean.ai/docs)
 - Contact: `tom@thulean.ai`
